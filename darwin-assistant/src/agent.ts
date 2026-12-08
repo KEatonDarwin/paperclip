@@ -1658,6 +1658,28 @@ export async function runClaude(
     if (!deferThisThread) {
       env['ENABLE_TOOL_SEARCH'] = 'false';
     }
+    // MCP STARTUP TIMEOUT (2026-12-08). The jarvis MCP server is a COLD `node`
+    // child started fresh per spawn; the claude CLI's default MCP startup wait is
+    // ~30s (measured: a server that connects at 15s is listed, one that connects
+    // at 30s comes back `pending` with ZERO tools, at 45s `failed`). Under box
+    // load (many concurrent claude + node processes, 1 GB DB, event-loop lag) a
+    // cold node start can cross that 30s line. When it does, the CLI fires its
+    // init WITHOUT the jarvis server and the whole turn gets ZERO native
+    // mcp__jarvis__* tools — report_back included — silently falling back to the
+    // <tool_call> text protocol. The 2026-12-03 `[1m]` rollout made the heavy
+    // 1M-window turns (and their spawned children, also pinned `[1m]`) more
+    // concurrent, so the drop started showing up far more often. Give the cold
+    // child generous headroom; a wait this long only ever bites when the box is
+    // already in serious trouble, where one missing tool is the least of it.
+    // (The static tool-manifest floor already covers the OTHER drop path — a
+    // stalled /internal/tools loopback returning an empty list — so this closes
+    // the last gap and makes the native tools reliably present on every claude
+    // turn, spawn chats included.)
+    env['MCP_TIMEOUT'] = '120000';
+    // tools/call path: the persona-tools child already allows 300s loopback
+    // calls, so keep the CLI's per-call MCP timeout at least as high or a long
+    // legitimate tool call would be killed mid-flight.
+    env['MCP_TOOL_TIMEOUT'] = '300000';
     mcpConfigPath = join(tmpdir(), `jarvis-mcp-config-${process.pid}-${Date.now()}-${Math.round(Math.random() * 1e9)}.json`);
     try {
       const internalKey = getOrCreateInternalMcpKey();
